@@ -9,7 +9,7 @@
 // Kept lines are compacted towards the end of the same buffer, and the
 // table points at those compacted copies, which are never overwritten
 // again. The compacted tail is the answer, already in order.
-import { readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 
 const inDir = process.env.MAKEFUN_INPUT_DIR || "/input";
 const outDir = process.env.MAKEFUN_OUTPUT_DIR || "/output";
@@ -17,12 +17,16 @@ const name = readdirSync(inDir).find((f) => f.endsWith(".in")) as string;
 const buf = readFileSync(inDir + "/" + name);
 const n = buf.length;
 
+// Lines are hashed from their last byte backwards, matching the main
+// walk, which hashes each line while scanning for its opening LF --
+// one pass over the bytes instead of two.
 function hashLine(start: number, end: number): number {
-  let h = (0x811c9dc5 ^ (end - start)) | 0;
-  for (let i = start; i < end; i++) {
+  let h = 0x811c9dc5 | 0;
+  for (let i = end - 1; i >= start; i--) {
     h ^= buf[i];
     h = Math.imul(h, 0x01000193);
   }
+  h ^= end - start;
   h ^= h >>> 13;
   h = Math.imul(h, 0x5bd1e995);
   h ^= h >>> 15;
@@ -57,11 +61,23 @@ let write = n; // kept bytes are compacted into buf[write..n)
 let end = n - 1; // index of the LF ending the current line
 
 while (end >= 0) {
-  const lf = end === 0 ? -1 : buf.lastIndexOf(10, end - 1);
+  // Scan back to the LF that opens this line, hashing its bytes on
+  // the way (same backward order hashLine uses for rehashing).
+  let lf = end - 1;
+  let h = 0x811c9dc5 | 0;
+  while (lf >= 0 && buf[lf] !== 10) {
+    h ^= buf[lf];
+    h = Math.imul(h, 0x01000193);
+    lf--;
+  }
   const start = lf + 1;
   const len = end - start;
+  h ^= len;
+  h ^= h >>> 13;
+  h = Math.imul(h, 0x5bd1e995);
+  h ^= h >>> 15;
 
-  let slot = hashLine(start, end) & mask;
+  let slot = h & mask;
   let seen = false;
   for (;;) {
     const s = slots[slot];
@@ -92,4 +108,5 @@ while (end >= 0) {
   end = lf;
 }
 
+mkdirSync(outDir, { recursive: true });
 writeFileSync(outDir + "/" + name.slice(0, -3) + ".out", buf.subarray(write));
